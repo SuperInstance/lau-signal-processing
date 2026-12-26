@@ -4,9 +4,16 @@ use crate::error::{require, DspError};
 use serde::{Deserialize, Serialize};
 
 fn check(input: &[f64], desired: &[f64], weights: &[f64]) -> Result<(), DspError> {
-    require(input.len() == desired.len(), "input and desired differ in length")?;
     require(
-        input.iter().chain(desired).chain(weights).all(|x| x.is_finite()),
+        input.len() == desired.len(),
+        "input and desired differ in length",
+    )?;
+    require(
+        input
+            .iter()
+            .chain(desired)
+            .chain(weights)
+            .all(|x| x.is_finite()),
         "a value is not a finite number",
     )
 }
@@ -85,7 +92,10 @@ impl RlsFilter {
     pub fn new(taps: usize, lambda: f64, delta: f64) -> Result<Self, DspError> {
         require((1..=4096).contains(&taps), "taps must be 1 to 4096")?;
         require(lambda > 0.0 && lambda <= 1.0, "lambda must be in (0, 1]")?;
-        require(delta > 0.0 && delta.is_finite(), "delta must be finite and > 0")?;
+        require(
+            delta > 0.0 && delta.is_finite(),
+            "delta must be finite and > 0",
+        )?;
         let m = taps;
         let p = vec![0.0; m * m];
         // Initialize P as delta * I
@@ -127,7 +137,12 @@ impl RlsFilter {
             }
 
             // Compute output: y = w^T * x
-            let y: f64 = self.weights.iter().zip(x.iter()).map(|(w, xi)| w * xi).sum();
+            let y: f64 = self
+                .weights
+                .iter()
+                .zip(x.iter())
+                .map(|(w, xi)| w * xi)
+                .sum();
             output[i] = y;
             error[i] = desired[i] - y;
 
@@ -185,7 +200,9 @@ mod tests {
         // System identification: adapt filter to match a known system
         let system = [0.5, 0.3, 0.2];
         let mut lms = LmsFilter::new(3, 0.01).unwrap();
-        let input: Vec<f64> = (0..500).map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0).collect();
+        let input: Vec<f64> = (0..500)
+            .map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0)
+            .collect();
         let desired: Vec<f64> = input
             .windows(3)
             .map(|w| w[0] * system[0] + w[1] * system[1] + w[2] * system[2])
@@ -199,14 +216,21 @@ mod tests {
         // Error should decrease over time
         let late_error: f64 = error[400..].iter().map(|e| e * e).sum::<f64>() / 100.0;
         let early_error: f64 = error[..100].iter().map(|e| e * e).sum::<f64>() / 100.0;
-        assert!(late_error < early_error * 0.5, "LMS should converge: early={}, late={}", early_error, late_error);
+        assert!(
+            late_error < early_error * 0.5,
+            "LMS should converge: early={}, late={}",
+            early_error,
+            late_error
+        );
     }
 
     #[test]
     fn test_lms_weights_converge() {
         let system = [1.0];
         let mut lms = LmsFilter::new(1, 0.05).unwrap();
-        let input: Vec<f64> = (0..200).map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0).collect();
+        let input: Vec<f64> = (0..200)
+            .map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0)
+            .collect();
         let desired: Vec<f64> = input.iter().map(|x| x * system[0]).collect();
         lms.adapt(&input, &desired).unwrap();
         assert_relative_eq!(lms.weights[0], 1.0, epsilon = 0.1);
@@ -216,7 +240,9 @@ mod tests {
     fn test_rls_convergence() {
         let system = [0.5, 0.3, 0.2];
         let mut rls = RlsFilter::new(3, 0.99, 1.0).unwrap();
-        let input: Vec<f64> = (0..500).map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0).collect();
+        let input: Vec<f64> = (0..500)
+            .map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0)
+            .collect();
         let desired: Vec<f64> = input
             .windows(3)
             .map(|w| w[0] * system[0] + w[1] * system[1] + w[2] * system[2])
@@ -227,14 +253,20 @@ mod tests {
         let (_output, error) = rls.adapt(&input, &desired_full).unwrap();
 
         let late_error: f64 = error[400..].iter().map(|e| e * e).sum::<f64>() / 100.0;
-        assert!(late_error < 0.1, "RLS should converge fast, error={}", late_error);
+        assert!(
+            late_error < 0.1,
+            "RLS should converge fast, error={}",
+            late_error
+        );
     }
 
     #[test]
     fn test_rls_weights_converge() {
         let system = [1.0];
         let mut rls = RlsFilter::new(1, 0.99, 1.0).unwrap();
-        let input: Vec<f64> = (0..100).map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0).collect();
+        let input: Vec<f64> = (0..100)
+            .map(|i| ((i * 7919) % 1000) as f64 / 500.0 - 1.0)
+            .collect();
         let desired: Vec<f64> = input.iter().map(|x| x * system[0]).collect();
         rls.adapt(&input, &desired).unwrap();
         assert_relative_eq!(rls.weights[0], 1.0, epsilon = 0.05);
@@ -245,7 +277,11 @@ mod tests {
         // Reference: correlated noise
         let signal: Vec<f64> = (0..500).map(|i| (0.05 * i as f64).sin()).collect();
         let noise: Vec<f64> = (0..500).map(|i| (0.3 * i as f64).sin()).collect();
-        let noisy: Vec<f64> = signal.iter().zip(noise.iter()).map(|(s, n)| s + n).collect();
+        let noisy: Vec<f64> = signal
+            .iter()
+            .zip(noise.iter())
+            .map(|(s, n)| s + n)
+            .collect();
         let ref_noise: Vec<f64> = (0..500).map(|i| (0.3 * i as f64 + 0.5).sin()).collect();
 
         let mut lms = LmsFilter::new(8, 0.01).unwrap();

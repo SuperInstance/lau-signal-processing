@@ -24,7 +24,10 @@ impl FirFilter {
         filter_type: &str,
     ) -> Result<Self, DspError> {
         let highpass = is_highpass(filter_type)?;
-        require(cutoff > 0.0 && cutoff < 0.5, "cutoff must be between 0 and 0.5")?;
+        require(
+            cutoff > 0.0 && cutoff < 0.5,
+            "cutoff must be between 0 and 0.5",
+        )?;
         require(order <= 1 << 20, "order is too large")?;
         require(
             !highpass || order.is_multiple_of(2),
@@ -51,7 +54,11 @@ impl FirFilter {
                 (true, true) => 1.0 - low,
                 (true, false) => -low,
             };
-            let w = if order == 0 { 1.0 } else { apply_window(n, num_taps, window) };
+            let w = if order == 0 {
+                1.0
+            } else {
+                apply_window(n, num_taps, window)
+            };
             coeffs.push(ideal * w);
         }
         Ok(Self { coeffs })
@@ -77,7 +84,9 @@ fn is_highpass(filter_type: &str) -> Result<bool, DspError> {
     match filter_type {
         "lowpass" => Ok(false),
         "highpass" => Ok(true),
-        _ => Err(DspError("filter type must be lowpass or highpass".to_string())),
+        _ => Err(DspError(
+            "filter type must be lowpass or highpass".to_string(),
+        )),
     }
 }
 
@@ -85,8 +94,14 @@ fn is_highpass(filter_type: &str) -> Result<bool, DspError> {
 const MAX_IIR_ORDER: usize = 32;
 
 fn check_iir(order: usize, cutoff: f64) -> Result<(), DspError> {
-    require((1..=MAX_IIR_ORDER).contains(&order), "order must be 1 to 32")?;
-    require(cutoff > 0.0 && cutoff < 0.5, "cutoff must be between 0 and 0.5")
+    require(
+        (1..=MAX_IIR_ORDER).contains(&order),
+        "order must be 1 to 32",
+    )?;
+    require(
+        cutoff > 0.0 && cutoff < 0.5,
+        "cutoff must be between 0 and 0.5",
+    )
 }
 
 /// Second-order sections from the analog poles of a lowpass prototype with
@@ -335,7 +350,12 @@ mod tests {
         let output = iir.filter(&input);
         let out_rms = (output[1000..].iter().map(|x| x * x).sum::<f64>() / 1000.0).sqrt();
         let in_rms = (input[1000..].iter().map(|x| x * x).sum::<f64>() / 1000.0).sqrt();
-        assert!(out_rms < in_rms * 0.1, "Should attenuate: in={}, out={}", in_rms, out_rms);
+        assert!(
+            out_rms < in_rms * 0.1,
+            "Should attenuate: in={}, out={}",
+            in_rms,
+            out_rms
+        );
     }
 
     #[test]
@@ -347,7 +367,12 @@ mod tests {
         let output = iir.filter(&input);
         let out_rms = (output[1000..].iter().map(|x| x * x).sum::<f64>() / 1000.0).sqrt();
         let in_rms = (input[1000..].iter().map(|x| x * x).sum::<f64>() / 1000.0).sqrt();
-        assert!(out_rms > in_rms * 0.5, "Should pass low freq: in={}, out={}", in_rms, out_rms);
+        assert!(
+            out_rms > in_rms * 0.5,
+            "Should pass low freq: in={}, out={}",
+            in_rms,
+            out_rms
+        );
     }
 
     #[test]

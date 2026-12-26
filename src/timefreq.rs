@@ -1,9 +1,9 @@
 //! Time-frequency analysis: STFT and spectrogram.
 
-use num_complex::Complex64;
-use serde::{Deserialize, Serialize};
 use crate::convolution::fft;
 use crate::error::{require, DspError, MAX_LEN};
+use num_complex::Complex64;
+use serde::{Deserialize, Serialize};
 
 /// STFT result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,7 +100,12 @@ pub fn spectrogram(
 }
 
 /// Inverse STFT (overlap-add reconstruction).
-pub fn istft(stft_result: &StftResult, hop_size: usize, fft_size: usize, signal_len: usize) -> Result<Vec<f64>, DspError> {
+pub fn istft(
+    stft_result: &StftResult,
+    hop_size: usize,
+    fft_size: usize,
+    signal_len: usize,
+) -> Result<Vec<f64>, DspError> {
     let r = stft_result;
     require(
         signal_len <= MAX_LEN
@@ -112,7 +117,10 @@ pub fn istft(stft_result: &StftResult, hop_size: usize, fft_size: usize, signal_
             && r.time_frames.saturating_mul(fft_size) <= MAX_LEN
             && r.magnitude.len() == r.freq_bins
             && r.phase.len() == r.freq_bins
-            && r.magnitude.iter().chain(&r.phase).all(|row| row.len() == r.time_frames),
+            && r.magnitude
+                .iter()
+                .chain(&r.phase)
+                .all(|row| row.len() == r.time_frames),
         "these settings do not match the transform",
     )?;
     let freq_bins = stft_result.freq_bins;
@@ -126,7 +134,8 @@ pub fn istft(stft_result: &StftResult, hop_size: usize, fft_size: usize, signal_
         // Reconstruct full spectrum (conjugate symmetry)
         let mut spectrum = vec![Complex64::new(0.0, 0.0); fft_size];
         for k in 0..freq_bins {
-            spectrum[k] = Complex64::from_polar(stft_result.magnitude[k][frame], stft_result.phase[k][frame]);
+            spectrum[k] =
+                Complex64::from_polar(stft_result.magnitude[k][frame], stft_result.phase[k][frame]);
         }
         for k in freq_bins..fft_size {
             let mirror = fft_size - k;
@@ -200,20 +209,37 @@ mod tests {
     #[test]
     fn test_stft_single_tone() {
         let freq = 0.1; // normalized
-        let signal: Vec<f64> = (0..1024).map(|i| (2.0 * std::f64::consts::PI * freq * i as f64).sin()).collect();
+        let signal: Vec<f64> = (0..1024)
+            .map(|i| (2.0 * std::f64::consts::PI * freq * i as f64).sin())
+            .collect();
         let result = stft(&signal, 256, 128, 256).unwrap();
         // Find peak frequency bin
         let avg_mag: Vec<f64> = (0..result.freq_bins)
             .map(|k| result.magnitude[k].iter().sum::<f64>() / result.time_frames as f64)
             .collect();
-        let peak_bin = avg_mag.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+        let peak_bin = avg_mag
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .unwrap()
+            .0;
         let expected_bin = (freq * 256.0).round() as usize;
-        assert!((peak_bin as isize - expected_bin as isize).abs() <= 2, "Peak at {} expected {}", peak_bin, expected_bin);
+        assert!(
+            (peak_bin as isize - expected_bin as isize).abs() <= 2,
+            "Peak at {} expected {}",
+            peak_bin,
+            expected_bin
+        );
     }
 
     #[test]
     fn test_stft_reconstruction() {
-        let signal: Vec<f64> = (0..512).map(|i| (2.0 * std::f64::consts::PI * 0.05 * i as f64).sin() + 0.5 * (2.0 * std::f64::consts::PI * 0.15 * i as f64).sin()).collect();
+        let signal: Vec<f64> = (0..512)
+            .map(|i| {
+                (2.0 * std::f64::consts::PI * 0.05 * i as f64).sin()
+                    + 0.5 * (2.0 * std::f64::consts::PI * 0.15 * i as f64).sin()
+            })
+            .collect();
         let fft_size = 128;
         let hop_size = 32;
         let window_size = 128;

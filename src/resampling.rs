@@ -5,7 +5,10 @@ use crate::filters::IirFilter;
 
 /// Decimate signal by factor M (lowpass filter then downsample).
 pub fn decimate(signal: &[f64], factor: usize) -> Result<Vec<f64>, DspError> {
-    require((1..=1_000_000).contains(&factor), "factor must be 1 to 1000000")?;
+    require(
+        (1..=1_000_000).contains(&factor),
+        "factor must be 1 to 1000000",
+    )?;
     if factor == 1 {
         return Ok(signal.to_vec());
     }
@@ -17,7 +20,10 @@ pub fn decimate(signal: &[f64], factor: usize) -> Result<Vec<f64>, DspError> {
 
 /// Interpolate signal by factor L (upsample then lowpass filter).
 pub fn interpolate(signal: &[f64], factor: usize) -> Result<Vec<f64>, DspError> {
-    require((1..=1_000_000).contains(&factor), "factor must be 1 to 1000000")?;
+    require(
+        (1..=1_000_000).contains(&factor),
+        "factor must be 1 to 1000000",
+    )?;
     require(
         signal.len().saturating_mul(factor) <= MAX_LEN,
         "the upsampled signal is too long",
@@ -100,7 +106,9 @@ mod tests {
     #[test]
     fn test_resample_up_down_roundtrip() {
         // Low-frequency signal well within passband
-        let signal: Vec<f64> = (0..200).map(|i| (2.0 * std::f64::consts::PI * i as f64 * 0.005).sin()).collect();
+        let signal: Vec<f64> = (0..200)
+            .map(|i| (2.0 * std::f64::consts::PI * i as f64 * 0.005).sin())
+            .collect();
         let up = resample_polyphase(&signal, 2, 1).unwrap();
         let down = resample_polyphase(&up, 1, 2).unwrap();
         let compare_len = signal.len().min(down.len());
@@ -117,8 +125,14 @@ mod tests {
             .map(|i| (2.0 * std::f64::consts::PI * 0.45 * i as f64).sin())
             .collect();
         let decimated = decimate(&signal, 5).unwrap();
-        let power: f64 = decimated[10..].iter().map(|x| x * x).sum::<f64>() / (decimated.len() - 10) as f64;
+        let power: f64 =
+            decimated[10..].iter().map(|x| x * x).sum::<f64>() / (decimated.len() - 10) as f64;
         let in_power: f64 = signal.iter().map(|x| x * x).sum::<f64>() / signal.len() as f64;
-        assert!(power < in_power * 0.1, "High frequency should be filtered: power={}, in_power={}", power, in_power);
+        assert!(
+            power < in_power * 0.1,
+            "High frequency should be filtered: power={}, in_power={}",
+            power,
+            in_power
+        );
     }
 }

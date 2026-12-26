@@ -102,7 +102,12 @@ mod tests {
             .collect();
         let ac = autocorrelation(&signal, Some(40));
         assert_relative_eq!(ac[0], 1.0, epsilon = 1e-10);
-        assert!(ac[period] > 0.9, "Periodic peak at lag {}: {}", period, ac[period]);
+        assert!(
+            ac[period] > 0.9,
+            "Periodic peak at lag {}: {}",
+            period,
+            ac[period]
+        );
     }
 
     #[test]
@@ -121,14 +126,21 @@ mod tests {
         let mut state: u64 = 42;
         let signal: Vec<f64> = (0..1000)
             .map(|_| {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 (state as f64 / u64::MAX as f64) * 2.0 - 1.0
             })
             .collect();
         let ac = autocorrelation(&signal, Some(50));
         assert_relative_eq!(ac[0], 1.0, epsilon = 1e-10);
         for i in 5..50 {
-            assert!(ac[i].abs() < 0.15, "Lag {} auto-correlation {} too high for noise", i, ac[i]);
+            assert!(
+                ac[i].abs() < 0.15,
+                "Lag {} auto-correlation {} too high for noise",
+                i,
+                ac[i]
+            );
         }
     }
 

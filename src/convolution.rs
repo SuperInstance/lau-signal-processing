@@ -27,7 +27,9 @@ pub fn convolve_overlap_add(signal: &[f64], kernel: &[f64], block_size: usize) -
     }
     // The result does not depend on the block size, so keep it in range.
     let block_size = block_size.clamp(1, signal.len());
-    let fft_size = block_size.next_power_of_two().max((m + block_size).next_power_of_two());
+    let fft_size = block_size
+        .next_power_of_two()
+        .max((m + block_size).next_power_of_two());
     let n = fft_size;
 
     // Zero-pad kernel to fft_size
@@ -71,7 +73,9 @@ pub fn convolve_overlap_save(signal: &[f64], kernel: &[f64], block_size: usize) 
     }
     // The result does not depend on the block size, so keep it in range.
     let block_size = block_size.clamp(1, signal.len());
-    let fft_size = block_size.next_power_of_two().max((m + block_size).next_power_of_two());
+    let fft_size = block_size
+        .next_power_of_two()
+        .max((m + block_size).next_power_of_two());
     let n = fft_size;
     let overlap = m - 1;
 
@@ -159,10 +163,7 @@ fn radix2(input: &[Complex64]) -> Vec<Complex64> {
         return input.to_vec();
     }
     if n == 2 {
-        return vec![
-            input[0] + input[1],
-            input[0] - input[1],
-        ];
+        return vec![input[0] + input[1], input[0] - input[1]];
     }
     // Bit-reversal permutation + iterative FFT
     let mut result = bit_reverse_copy(input);

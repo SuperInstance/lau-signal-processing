@@ -19,7 +19,10 @@ pub struct LpcResult {
 /// Levinson-Durbin recursion for LPC analysis.
 /// Input: auto-correlation r[0..p+1], output: LPC coefficients.
 pub fn levinson_durbin(autocorr: &[f64], order: usize) -> Result<LpcResult, DspError> {
-    require(autocorr.len() > order, "autocorrelation too short for this order")?;
+    require(
+        autocorr.len() > order,
+        "autocorrelation too short for this order",
+    )?;
     require(order <= 10_000, "order is over 10000")?;
     require(
         autocorr[0] > 0.0 && autocorr.iter().all(|x| x.is_finite()),
@@ -97,7 +100,10 @@ pub fn lpc_to_reflection(coeffs: &[f64]) -> Result<Vec<f64>, DspError> {
         let denom = 1.0 - km * km;
         if denom.abs() < 1e-15 {
             // Only the last step may have |k| = 1.
-            require(m == 1, "cannot step down past a reflection coefficient of 1")?;
+            require(
+                m == 1,
+                "cannot step down past a reflection coefficient of 1",
+            )?;
             break;
         }
         for j in 1..m {
@@ -190,8 +196,11 @@ mod tests {
         let r = vec![1.0, 0.8, 0.6, 0.4, 0.2];
         let result = levinson_durbin(&r, 4).unwrap();
         for i in 1..result.errors.len() {
-            assert!(result.errors[i] <= result.errors[i - 1] + 1e-10,
-                "Error should be non-increasing: errors={:?}", result.errors);
+            assert!(
+                result.errors[i] <= result.errors[i - 1] + 1e-10,
+                "Error should be non-increasing: errors={:?}",
+                result.errors
+            );
         }
     }
 
@@ -201,7 +210,11 @@ mod tests {
         let r = vec![1.0, 0.7, 0.5, 0.3, 0.1, 0.05];
         let result = levinson_durbin(&r, 5).unwrap();
         for k in &result.reflection {
-            assert!(k.abs() <= 1.0 + 1e-10, "Reflection coefficient {} outside [-1,1]", k);
+            assert!(
+                k.abs() <= 1.0 + 1e-10,
+                "Reflection coefficient {} outside [-1,1]",
+                k
+            );
         }
     }
 }

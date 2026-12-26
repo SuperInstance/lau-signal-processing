@@ -1,10 +1,10 @@
 //! Agent telemetry signal monitoring — filter noise from agent telemetry streams.
 
-use serde::{Deserialize, Serialize};
+use crate::correlation::autocorrelation;
 use crate::error::{require, DspError};
 use crate::filters::IirFilter;
-use crate::correlation::autocorrelation;
 use crate::linear_prediction::levinson_durbin;
+use serde::{Deserialize, Serialize};
 
 /// Telemetry sample: timestamped metric value.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,7 +42,11 @@ impl TelemetryChannel {
 }
 
 /// Filter noise from a telemetry channel using Butterworth lowpass.
-pub fn filter_telemetry_channel(channel: &TelemetryChannel, cutoff: f64, order: usize) -> Result<TelemetryChannel, DspError> {
+pub fn filter_telemetry_channel(
+    channel: &TelemetryChannel,
+    cutoff: f64,
+    order: usize,
+) -> Result<TelemetryChannel, DspError> {
     let values = channel.values();
     let iir = IirFilter::butterworth(order, cutoff, "lowpass")?;
     let filtered = iir.filter(&values);
@@ -54,7 +58,11 @@ pub fn filter_telemetry_channel(channel: &TelemetryChannel, cutoff: f64, order: 
 }
 
 /// Detect anomalies in telemetry using deviation from predicted signal.
-pub fn detect_anomalies(channel: &TelemetryChannel, lpc_order: usize, threshold: f64) -> Result<Vec<usize>, DspError> {
+pub fn detect_anomalies(
+    channel: &TelemetryChannel,
+    lpc_order: usize,
+    threshold: f64,
+) -> Result<Vec<usize>, DspError> {
     let values = channel.values();
     require(values.len() > lpc_order, "too few samples for this order")?;
     require(
@@ -82,7 +90,8 @@ pub fn detect_anomalies(channel: &TelemetryChannel, lpc_order: usize, threshold:
     }
 
     // Find anomalies
-    let mean_error: f64 = prediction_error[lpc_order..].iter().sum::<f64>() / (values.len() - lpc_order) as f64;
+    let mean_error: f64 =
+        prediction_error[lpc_order..].iter().sum::<f64>() / (values.len() - lpc_order) as f64;
     Ok(prediction_error
         .iter()
         .enumerate()
@@ -106,10 +115,17 @@ impl TelemetryStats {
     pub fn compute(values: &[f64]) -> Self {
         if values.is_empty() {
             let n = f64::NAN;
-            return Self { mean: n, std_dev: n, min: n, max: n, zero_crossing_rate: n };
+            return Self {
+                mean: n,
+                std_dev: n,
+                min: n,
+                max: n,
+                zero_crossing_rate: n,
+            };
         }
         let mean = values.iter().sum::<f64>() / values.len() as f64;
-        let variance = values.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / values.len() as f64;
+        let variance =
+            values.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / values.len() as f64;
         let std_dev = variance.sqrt();
         let min = values.iter().cloned().fold(f64::INFINITY, f64::min);
         let max = values.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
@@ -118,7 +134,13 @@ impl TelemetryStats {
             .filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0))
             .count();
         let zero_crossing_rate = zero_crossings as f64 / (values.len() - 1).max(1) as f64;
-        Self { mean, std_dev, min, max, zero_crossing_rate }
+        Self {
+            mean,
+            std_dev,
+            min,
+            max,
+            zero_crossing_rate,
+        }
     }
 }
 
@@ -150,14 +172,25 @@ mod tests {
         let orig_var: f64 = {
             let vals = ch.values();
             let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            vals[200..].iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (vals.len() - 200) as f64
+            vals[200..]
+                .iter()
+                .map(|x| (x - mean) * (x - mean))
+                .sum::<f64>()
+                / (vals.len() - 200) as f64
         };
         let filt_var: f64 = {
             let vals = filtered.values();
             let mean = vals.iter().sum::<f64>() / vals.len() as f64;
-            vals[200..].iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / (vals.len() - 200) as f64
+            vals[200..]
+                .iter()
+                .map(|x| (x - mean) * (x - mean))
+                .sum::<f64>()
+                / (vals.len() - 200) as f64
         };
-        assert!(filt_var <= orig_var * 1.5, "Filtered variance should not explode");
+        assert!(
+            filt_var <= orig_var * 1.5,
+            "Filtered variance should not explode"
+        );
     }
 
     #[test]
@@ -169,7 +202,11 @@ mod tests {
         // Inject anomaly
         ch.samples[50].value = 100.0;
         let anomalies = detect_anomalies(&ch, 5, 5.0).unwrap();
-        assert!(anomalies.contains(&50), "Should detect anomaly at index 50, got {:?}", anomalies);
+        assert!(
+            anomalies.contains(&50),
+            "Should detect anomaly at index 50, got {:?}",
+            anomalies
+        );
     }
 
     #[test]

@@ -31,8 +31,14 @@ fn iir_designs_match_the_textbook_magnitude() {
                     }
                     let want_bw = 1.0 / (1.0 + x.powi(2 * order as i32)).sqrt();
                     let want_ch = 1.0 / (1.0 + eps2 * cheb(order, x).powi(2)).sqrt();
-                    assert!((gain(&bw, hz) - want_bw).abs() < 1e-7, "bw {order} {cutoff} {kind} {hz}");
-                    assert!((gain(&ch, hz) - want_ch).abs() < 1e-7, "ch {order} {cutoff} {kind} {hz}");
+                    assert!(
+                        (gain(&bw, hz) - want_bw).abs() < 1e-7,
+                        "bw {order} {cutoff} {kind} {hz}"
+                    );
+                    assert!(
+                        (gain(&ch, hz) - want_ch).abs() < 1e-7,
+                        "ch {order} {cutoff} {kind} {hz}"
+                    );
                 }
             }
         }
@@ -80,7 +86,9 @@ fn group_delay_of_a_long_delay() {
     c[40] = 1.0;
     let freqs: Vec<f64> = (0..200).map(|i| i as f64 * 0.002).collect();
     let h = fir_freq_response(&FirFilter::new(c), &freqs);
-    assert!(group_delay(&h, 0.002).iter().all(|d| (d - 40.0).abs() < 1e-6));
+    assert!(group_delay(&h, 0.002)
+        .iter()
+        .all(|d| (d - 40.0).abs() < 1e-6));
 }
 
 #[test]
