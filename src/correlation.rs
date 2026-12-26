@@ -6,8 +6,9 @@ pub fn autocorrelation(signal: &[f64], max_lag: Option<usize>) -> Vec<f64> {
     let n = signal.len();
     let max_lag = max_lag.unwrap_or(n).min(n);
     let r0: f64 = signal.iter().map(|x| x * x).sum::<f64>() / n as f64;
-    if r0 < 1e-30 {
-        return vec![0.0; max_lag];
+    if r0 == 0.0 {
+        // A silent signal has no correlation to report.
+        return vec![f64::NAN; max_lag];
     }
     (0..max_lag)
         .map(|lag| {
@@ -26,13 +27,16 @@ pub fn autocorrelation(signal: &[f64], max_lag: Option<usize>) -> Vec<f64> {
 pub fn cross_correlation(a: &[f64], b: &[f64], max_lag: Option<usize>) -> Vec<f64> {
     let n = a.len().max(b.len());
     let max_lag = max_lag.unwrap_or(n);
+    if max_lag == 0 || max_lag > 1 << 24 {
+        return Vec::new();
+    }
     let mut result = Vec::with_capacity(2 * max_lag - 1);
 
     let energy_a: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
     let energy_b: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
     let norm = energy_a * energy_b;
-    if norm < 1e-30 {
-        return vec![0.0; 2 * max_lag - 1];
+    if norm == 0.0 {
+        return vec![f64::NAN; 2 * max_lag - 1];
     }
 
     // Negative lags: b shifted right

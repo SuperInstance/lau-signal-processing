@@ -3,6 +3,7 @@
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 use crate::convolution::fft;
+use crate::error::{require, DspError, MAX_LEN};
 
 /// STFT result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,6 +16,13 @@ pub struct StftResult {
     pub freq_bins: usize,
     /// Number of time frames.
     pub time_frames: usize,
+    /// Window length the frames were taken with.
+    pub window_size: usize,
+}
+
+/// Hann window sampled at half steps, so that it is never zero.
+fn hann(i: usize, size: usize) -> f64 {
+    0.5 * (1.0 - (2.0 * std::f64::consts::PI * (i as f64 + 0.5) / size as f64).cos())
 }
 
 /// Compute Short-Time Fourier Transform.
@@ -23,15 +31,28 @@ pub fn stft(
     window_size: usize,
     hop_size: usize,
     fft_size: usize,
-) -> StftResult {
+) -> Result<StftResult, DspError> {
+    require(!signal.is_empty(), "the signal is empty")?;
+    require(
+        (1..=MAX_LEN).contains(&window_size) && fft_size <= MAX_LEN,
+        "window or FFT size out of range",
+    )?;
+    require(
+        (1..=window_size).contains(&hop_size),
+        "hop must be 1 to the window size",
+    )?;
     let fft_size = fft_size.max(window_size);
     // Next power of 2
     let fft_size = fft_size.next_power_of_two();
 
     let n = signal.len();
-    let num_frames = (n - window_size) / hop_size + 1;
+    // The last frame is padded with zeros, so that no sample is left out.
+    let num_frames = n.saturating_sub(window_size).div_ceil(hop_size) + 1;
     let freq_bins = fft_size / 2 + 1;
-
+    require(
+        num_frames.saturating_mul(fft_size) <= MAX_LEN,
+        "the transform is too large",
+    )?;
     let mut magnitude = vec![vec![0.0; num_frames]; freq_bins];
     let mut phase = vec![vec![0.0; num_frames]; freq_bins];
 
@@ -42,7 +63,7 @@ pub fn stft(
         for i in 0..window_size {
             if start + i < n {
                 // Hann window
-                let w = 0.5 * (1.0 - (2.0 * std::f64::consts::PI * i as f64 / (window_size - 1) as f64).cos());
+                let w = hann(i, window_size);
                 windowed[i] = Complex64::new(signal[start + i] * w, 0.0);
             }
         }
@@ -54,12 +75,13 @@ pub fn stft(
         }
     }
 
-    StftResult {
+    Ok(StftResult {
         magnitude,
         phase,
         freq_bins,
         time_frames: num_frames,
-    }
+        window_size,
+    })
 }
 
 /// Compute spectrogram (magnitude squared).
@@ -68,17 +90,31 @@ pub fn spectrogram(
     window_size: usize,
     hop_size: usize,
     fft_size: usize,
-) -> Vec<Vec<f64>> {
-    let result = stft(signal, window_size, hop_size, fft_size);
-    result
+) -> Result<Vec<Vec<f64>>, DspError> {
+    let result = stft(signal, window_size, hop_size, fft_size)?;
+    Ok(result
         .magnitude
         .iter()
         .map(|frame| frame.iter().map(|m| m * m).collect())
-        .collect()
+        .collect())
 }
 
 /// Inverse STFT (overlap-add reconstruction).
-pub fn istft(stft_result: &StftResult, hop_size: usize, fft_size: usize, signal_len: usize) -> Vec<f64> {
+pub fn istft(stft_result: &StftResult, hop_size: usize, fft_size: usize, signal_len: usize) -> Result<Vec<f64>, DspError> {
+    let r = stft_result;
+    require(
+        signal_len <= MAX_LEN
+            && fft_size.is_power_of_two()
+            && fft_size <= MAX_LEN
+            && r.freq_bins == fft_size / 2 + 1
+            && (1..=fft_size).contains(&r.window_size)
+            && (1..=r.window_size).contains(&hop_size)
+            && r.time_frames.saturating_mul(fft_size) <= MAX_LEN
+            && r.magnitude.len() == r.freq_bins
+            && r.phase.len() == r.freq_bins
+            && r.magnitude.iter().chain(&r.phase).all(|row| row.len() == r.time_frames),
+        "these settings do not match the transform",
+    )?;
     let freq_bins = stft_result.freq_bins;
     let num_frames = stft_result.time_frames;
     let n = signal_len;
@@ -104,8 +140,8 @@ pub fn istft(stft_result: &StftResult, hop_size: usize, fft_size: usize, signal_
 
         let start = frame * hop_size;
         for i in 0..fft_size.min(n.saturating_sub(start)) {
-            let w = if i < stft_result.freq_bins * 2 - 1 {
-                0.5 * (1.0 - (2.0 * std::f64::consts::PI * i as f64 / (fft_size - 1) as f64).cos())
+            let w = if i < stft_result.window_size {
+                hann(i, stft_result.window_size)
             } else {
                 0.0
             };
@@ -116,12 +152,15 @@ pub fn istft(stft_result: &StftResult, hop_size: usize, fft_size: usize, signal_
 
     // Normalize by window sum
     for i in 0..n {
-        if window_sum[i] > 1e-10 {
+        if window_sum[i] > 0.0 {
             output[i] /= window_sum[i];
+        } else {
+            // No frame covers this sample.
+            output[i] = f64::NAN;
         }
     }
 
-    output
+    Ok(output)
 }
 
 /// Simple real-valued IFFT (from complex spectrum).
@@ -142,7 +181,7 @@ mod tests {
     #[test]
     fn test_stft_dimensions() {
         let signal: Vec<f64> = (0..1024).map(|i| (i as f64 * 0.01).sin()).collect();
-        let result = stft(&signal, 256, 128, 256);
+        let result = stft(&signal, 256, 128, 256).unwrap();
         assert_eq!(result.freq_bins, 129); // 256/2 + 1
         assert!(result.time_frames > 0);
     }
@@ -150,7 +189,7 @@ mod tests {
     #[test]
     fn test_spectrogram_nonnegative() {
         let signal: Vec<f64> = (0..512).map(|i| (i as f64 * 0.05).sin()).collect();
-        let spec = spectrogram(&signal, 128, 64, 128);
+        let spec = spectrogram(&signal, 128, 64, 128).unwrap();
         for row in &spec {
             for &val in row {
                 assert!(val >= 0.0);
@@ -162,7 +201,7 @@ mod tests {
     fn test_stft_single_tone() {
         let freq = 0.1; // normalized
         let signal: Vec<f64> = (0..1024).map(|i| (2.0 * std::f64::consts::PI * freq * i as f64).sin()).collect();
-        let result = stft(&signal, 256, 128, 256);
+        let result = stft(&signal, 256, 128, 256).unwrap();
         // Find peak frequency bin
         let avg_mag: Vec<f64> = (0..result.freq_bins)
             .map(|k| result.magnitude[k].iter().sum::<f64>() / result.time_frames as f64)
@@ -178,8 +217,8 @@ mod tests {
         let fft_size = 128;
         let hop_size = 32;
         let window_size = 128;
-        let result = stft(&signal, window_size, hop_size, fft_size);
-        let reconstructed = istft(&result, hop_size, fft_size, signal.len());
+        let result = stft(&signal, window_size, hop_size, fft_size).unwrap();
+        let reconstructed = istft(&result, hop_size, fft_size, signal.len()).unwrap();
         // Check middle portion (skip edges affected by windowing)
         for i in window_size..(signal.len() - window_size) {
             assert_relative_eq!(signal[i], reconstructed[i], epsilon = 0.3);
@@ -189,7 +228,7 @@ mod tests {
     #[test]
     fn test_stft_dc_signal() {
         let signal = vec![1.0; 512];
-        let result = stft(&signal, 128, 64, 128);
+        let result = stft(&signal, 128, 64, 128).unwrap();
         // DC bin should have highest energy
         let avg_dc: f64 = result.magnitude[0].iter().sum::<f64>() / result.time_frames as f64;
         let avg_bin10: f64 = result.magnitude[10].iter().sum::<f64>() / result.time_frames as f64;
@@ -199,7 +238,7 @@ mod tests {
     #[test]
     fn test_spectrogram_energy() {
         let signal: Vec<f64> = (0..256).map(|i| (i as f64 * 0.1).sin()).collect();
-        let spec = spectrogram(&signal, 64, 32, 64);
+        let spec = spectrogram(&signal, 64, 32, 64).unwrap();
         // Total spectrogram energy should be positive
         let total: f64 = spec.iter().flat_map(|r| r.iter()).sum();
         assert!(total > 0.0);

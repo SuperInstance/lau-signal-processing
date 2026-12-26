@@ -1,5 +1,6 @@
 //! FIR and IIR filter design (Butterworth, Chebyshev, windowing, bilinear transform).
 
+use crate::error::{require, DspError};
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};
 
@@ -16,29 +17,44 @@ impl FirFilter {
     }
 
     /// Design FIR filter via windowing method.
-    pub fn design_windowed(order: usize, cutoff: f64, window: &str, filter_type: &str) -> Self {
+    pub fn design_windowed(
+        order: usize,
+        cutoff: f64,
+        window: &str,
+        filter_type: &str,
+    ) -> Result<Self, DspError> {
+        let highpass = is_highpass(filter_type)?;
+        require(cutoff > 0.0 && cutoff < 0.5, "cutoff must be between 0 and 0.5")?;
+        require(order <= 1 << 20, "order is too large")?;
+        require(
+            !highpass || order.is_multiple_of(2),
+            "a highpass needs an even order (an odd one has no gain at Nyquist)",
+        )?;
+        require(
+            matches!(window, "rectangular" | "hann" | "hamming" | "blackman"),
+            "window must be rectangular, hann, hamming or blackman",
+        )?;
         let num_taps = order + 1;
         let mut coeffs = Vec::with_capacity(num_taps);
         let m = order as f64;
 
         for n in 0..num_taps {
             let nm = n as f64 - m / 2.0;
-            let ideal = if filter_type == "highpass" {
-                if nm.abs() < 1e-10 {
-                    1.0 - 2.0 * cutoff
-                } else {
-                    -(2.0 * cutoff * (std::f64::consts::PI * nm).sin() / (std::f64::consts::PI * nm))
-                }
+            let low = if nm.abs() < 1e-10 {
+                2.0 * cutoff
             } else {
-                if nm.abs() < 1e-10 {
-                    2.0 * cutoff
-                } else {
-                    (2.0 * cutoff * std::f64::consts::PI * nm).sin() / (std::f64::consts::PI * nm)
-                }
+                (2.0 * cutoff * std::f64::consts::PI * nm).sin() / (std::f64::consts::PI * nm)
             };
-            coeffs.push(ideal * apply_window(n, num_taps, window));
+            // Highpass by spectral inversion: an impulse minus the lowpass.
+            let ideal = match (highpass, nm.abs() < 1e-10) {
+                (false, _) => low,
+                (true, true) => 1.0 - low,
+                (true, false) => -low,
+            };
+            let w = if order == 0 { 1.0 } else { apply_window(n, num_taps, window) };
+            coeffs.push(ideal * w);
         }
-        Self { coeffs }
+        Ok(Self { coeffs })
     }
 
     /// Apply filter to input signal (direct-form convolution).
@@ -55,6 +71,64 @@ impl FirFilter {
         }
         output
     }
+}
+
+fn is_highpass(filter_type: &str) -> Result<bool, DspError> {
+    match filter_type {
+        "lowpass" => Ok(false),
+        "highpass" => Ok(true),
+        _ => Err(DspError("filter type must be lowpass or highpass".to_string())),
+    }
+}
+
+/// Highest IIR order designed.
+const MAX_IIR_ORDER: usize = 32;
+
+fn check_iir(order: usize, cutoff: f64) -> Result<(), DspError> {
+    require((1..=MAX_IIR_ORDER).contains(&order), "order must be 1 to 32")?;
+    require(cutoff > 0.0 && cutoff < 0.5, "cutoff must be between 0 and 0.5")
+}
+
+/// Second-order sections from the analog poles of a lowpass prototype with
+/// its edge at 1 rad/s, using the bilinear transform s = (z-1)/(z+1).
+/// `edge_gain` is the gain wanted at DC (lowpass) or Nyquist (highpass).
+fn sections(
+    order: usize,
+    cutoff: f64,
+    highpass: bool,
+    edge_gain: f64,
+    pole: impl Fn(usize) -> Complex64,
+) -> IirFilter {
+    let wc = (std::f64::consts::PI * cutoff).tan();
+    let one = Complex64::new(1.0, 0.0);
+    let z_eval = if highpass { -1.0 } else { 1.0 };
+    let sign = if highpass { -1.0 } else { 1.0 };
+    let mut sos: Vec<[f64; 6]> = Vec::new();
+    // Poles k and order-1-k are conjugates; an odd order has one real pole.
+    for k in 0..order.div_ceil(2) {
+        let real = 2 * k + 1 == order;
+        let proto = pole(k);
+        let s = if highpass { wc / proto } else { proto * wc };
+        let z = (one + s) / (one - s);
+        let mut section = if real {
+            [1.0, sign, 0.0, 1.0, -z.re, 0.0]
+        } else {
+            [1.0, 2.0 * sign, 1.0, 1.0, -2.0 * z.re, z.norm_sqr()]
+        };
+        let num = section[0] + section[1] * z_eval + section[2];
+        let den = 1.0 + section[4] * z_eval + section[5];
+        for b in &mut section[..3] {
+            *b *= den / num;
+        }
+        sos.push(section);
+    }
+    if let Some(first) = sos.first_mut() {
+        for b in &mut first[..3] {
+            *b *= edge_gain;
+        }
+    }
+    let (b, a) = combine_sos(&sos);
+    IirFilter { b, a, sos }
 }
 
 fn apply_window(n: usize, size: usize, window: &str) -> f64 {
@@ -89,156 +163,41 @@ impl IirFilter {
 
     /// Design Butterworth filter.
     /// Uses analog prototype → bilinear transform → SOS cascade.
-    pub fn butterworth(order: usize, cutoff: f64, filter_type: &str) -> Self {
-        let mut sos_list: Vec<[f64; 6]> = Vec::new();
-
-        // Pre-warp cutoff
-        let wc = (std::f64::consts::PI * cutoff).tan();
-        let two = Complex64::new(2.0, 0.0);
-        let _one = Complex64::new(1.0, 0.0);
-
-        // Analog Butterworth poles: s_k = exp(j * pi * (2k+1)/(2N) + j*pi/2) for k=0..N-1
-        let analog_poles: Vec<Complex64> = (0..order)
-            .map(|k| {
-                let theta =
-                    std::f64::consts::PI * (2 * k + 1) as f64 / (2 * order) as f64 + std::f64::consts::PI / 2.0;
-                Complex64::from_polar(1.0, theta) * wc
-            })
-            .collect();
-
-        // Process pole pairs (and single real pole for odd orders)
-        let mut idx = 0;
-        while idx < analog_poles.len() {
-            let p = analog_poles[idx];
-            if p.im.abs() < 1e-10 {
-                // Real pole → first-order section via bilinear
-                // z = (2 + s) / (2 - s)
-                let z = (two + p) / (two - p);
-                let z_re = z.re;
-
-                // For lowpass: numerator [1, 1] → b0 = K, b1 = K
-                // For highpass: numerator [1, -1] → b0 = K, b1 = -K
-                // Denominator: [1, -z_re]
-                // Gain: for lowpass at DC (z=1): K*(1+1) / (1 - z_re) = desired DC gain
-                // We'll normalize later, so just use K=1
-                let a1 = -z_re;
-                if filter_type == "lowpass" {
-                    sos_list.push([1.0, 1.0, 0.0, 1.0, a1, 0.0]);
-                } else {
-                    sos_list.push([1.0, -1.0, 0.0, 1.0, a1, 0.0]);
-                }
-                idx += 1;
-            } else {
-                // Complex pole pair
-                let z1 = (two + p) / (two - p);
-                let z2 = (two + p.conj()) / (two - p.conj());
-
-                let a1 = -(z1 + z2).re;
-                let a2 = (z1 * z2).re;
-
-                if filter_type == "lowpass" {
-                    // Numerator: (1+z^{-1})^2 → [1, 2, 1]
-                    sos_list.push([1.0, 2.0, 1.0, 1.0, a1, a2]);
-                } else {
-                    // Numerator: (1-z^{-1})^2 → [1, -2, 1]
-                    sos_list.push([1.0, -2.0, 1.0, 1.0, a1, a2]);
-                }
-                idx += 2;
-            }
-        }
-
-        // Normalize: compute gain so that DC (z=1) response = 1 for lowpass,
-        // or Nyquist (z=-1) response = 1 for highpass
-        let z_eval = if filter_type == "lowpass" { 1.0 } else { -1.0 };
-
-        let mut dc_response = 1.0f64;
-        for section in &sos_list {
-            let num = section[0] + section[1] * z_eval + section[2] * z_eval * z_eval;
-            let den = section[3] + section[4] * z_eval + section[5] * z_eval * z_eval;
-            if den.abs() > 1e-15 {
-                dc_response *= num / den;
-            }
-        }
-
-        // Apply gain to first section
-        let gain = dc_response.recip();
-        if let Some(first) = sos_list.first_mut() {
-            first[0] *= gain;
-            first[1] *= gain;
-            first[2] *= gain;
-        }
-
-        let (combined_b, combined_a) = combine_sos(&sos_list);
-        Self {
-            b: combined_b,
-            a: combined_a,
-            sos: sos_list,
-        }
+    pub fn butterworth(order: usize, cutoff: f64, filter_type: &str) -> Result<Self, DspError> {
+        let highpass = is_highpass(filter_type)?;
+        check_iir(order, cutoff)?;
+        Ok(sections(order, cutoff, highpass, 1.0, |k| {
+            let theta = std::f64::consts::PI * (2 * k + 1) as f64 / (2 * order) as f64
+                + std::f64::consts::FRAC_PI_2;
+            Complex64::from_polar(1.0, theta)
+        }))
     }
 
-    /// Design Chebyshev Type I filter.
-    pub fn chebyshev(order: usize, cutoff: f64, ripple_db: f64, filter_type: &str) -> Self {
+    /// Chebyshev type I. `cutoff` is where the passband ripple ends.
+    pub fn chebyshev(
+        order: usize,
+        cutoff: f64,
+        ripple_db: f64,
+        filter_type: &str,
+    ) -> Result<Self, DspError> {
+        let highpass = is_highpass(filter_type)?;
+        check_iir(order, cutoff)?;
+        require(
+            ripple_db > 0.0 && ripple_db <= 60.0,
+            "ripple must be over 0 and at most 60 dB",
+        )?;
         let eps = (10.0_f64.powf(ripple_db / 10.0) - 1.0).sqrt();
-        let wc = (std::f64::consts::PI * cutoff).tan();
-        let two = Complex64::new(2.0, 0.0);
-
         let alpha = (1.0 / eps).asinh() / order as f64;
-        let analog_poles: Vec<Complex64> = (0..order)
-            .map(|k| {
-                let theta = std::f64::consts::PI * (2 * k + 1) as f64 / (2 * order) as f64;
-                Complex64::new(-alpha.sinh() * theta.cos(), alpha.cosh() * theta.sin()) * wc
-            })
-            .collect();
-
-        let mut sos_list: Vec<[f64; 6]> = Vec::new();
-        let mut idx = 0;
-        while idx < analog_poles.len() {
-            let p = analog_poles[idx];
-            if p.im.abs() < 1e-10 {
-                let z = (two + p) / (two - p);
-                let a1 = -z.re;
-                if filter_type == "lowpass" {
-                    sos_list.push([1.0, 1.0, 0.0, 1.0, a1, 0.0]);
-                } else {
-                    sos_list.push([1.0, -1.0, 0.0, 1.0, a1, 0.0]);
-                }
-                idx += 1;
-            } else {
-                let z1 = (two + p) / (two - p);
-                let z2 = (two + p.conj()) / (two - p.conj());
-                let a1 = -(z1 + z2).re;
-                let a2 = (z1 * z2).re;
-                if filter_type == "lowpass" {
-                    sos_list.push([1.0, 2.0, 1.0, 1.0, a1, a2]);
-                } else {
-                    sos_list.push([1.0, -2.0, 1.0, 1.0, a1, a2]);
-                }
-                idx += 2;
-            }
-        }
-
-        let z_eval = if filter_type == "lowpass" { 1.0 } else { -1.0 };
-        let mut dc_response = 1.0f64;
-        for section in &sos_list {
-            let num = section[0] + section[1] * z_eval + section[2] * z_eval * z_eval;
-            let den = section[3] + section[4] * z_eval + section[5] * z_eval * z_eval;
-            if den.abs() > 1e-15 {
-                dc_response *= num / den;
-            }
-        }
-        let gain = dc_response.recip();
-        if let Some(first) = sos_list.first_mut() {
-            first[0] *= gain;
-            first[1] *= gain;
-            first[2] *= gain;
-        }
-
-        let (combined_b, combined_a) = combine_sos(&sos_list);
-        Self {
-            b: combined_b,
-            a: combined_a,
-            sos: sos_list,
-        }
+        // An even order starts at the bottom of the ripple.
+        let edge = if order.is_multiple_of(2) {
+            1.0 / (1.0 + eps * eps).sqrt()
+        } else {
+            1.0
+        };
+        Ok(sections(order, cutoff, highpass, edge, |k| {
+            let theta = std::f64::consts::PI * (2 * k + 1) as f64 / (2 * order) as f64;
+            Complex64::new(-alpha.sinh() * theta.sin(), alpha.cosh() * theta.cos())
+        }))
     }
 
     /// Apply IIR filter using SOS (numerically stable).
@@ -274,16 +233,20 @@ impl IirFilter {
 
     fn filter_direct(&self, input: &[f64]) -> Vec<f64> {
         let n = input.len();
+        let a0 = self.a.first().copied().unwrap_or(1.0);
+        if a0 == 0.0 || !a0.is_finite() {
+            return vec![f64::NAN; n];
+        }
         let nb = self.b.len();
         let na = self.a.len();
-        let nf = nb.max(na);
+        let nf = nb.max(na).max(1);
         let mut w = vec![0.0; nf];
         let mut output = vec![0.0; n];
         for i in 0..n {
-            let y = self.b.first().copied().unwrap_or(0.0) * input[i] + w[0];
+            let y = self.b.first().copied().unwrap_or(0.0) / a0 * input[i] + w[0];
             for j in 1..nf {
-                let bj = self.b.get(j).copied().unwrap_or(0.0);
-                let aj = self.a.get(j).copied().unwrap_or(0.0);
+                let bj = self.b.get(j).copied().unwrap_or(0.0) / a0;
+                let aj = self.a.get(j).copied().unwrap_or(0.0) / a0;
                 w[j - 1] = bj * input[i] - aj * y + w.get(j).copied().unwrap_or(0.0);
             }
             output[i] = y;
@@ -328,20 +291,20 @@ mod tests {
 
     #[test]
     fn test_fir_rectangular_window() {
-        let fir = FirFilter::design_windowed(10, 0.1, "rectangular", "lowpass");
+        let fir = FirFilter::design_windowed(10, 0.1, "rectangular", "lowpass").unwrap();
         assert_eq!(fir.coeffs.len(), 11);
     }
 
     #[test]
     fn test_fir_hann_window() {
-        let fir = FirFilter::design_windowed(20, 0.2, "hann", "lowpass");
+        let fir = FirFilter::design_windowed(20, 0.2, "hann", "lowpass").unwrap();
         assert_eq!(fir.coeffs.len(), 21);
         assert_relative_eq!(fir.coeffs[0], 0.0, epsilon = 1e-10);
     }
 
     #[test]
     fn test_fir_highpass() {
-        let fir = FirFilter::design_windowed(10, 0.2, "hamming", "highpass");
+        let fir = FirFilter::design_windowed(10, 0.2, "hamming", "highpass").unwrap();
         assert_eq!(fir.coeffs.len(), 11);
     }
 
@@ -363,7 +326,7 @@ mod tests {
 
     #[test]
     fn test_iir_butterworth_lowpass() {
-        let iir = IirFilter::butterworth(4, 0.1, "lowpass");
+        let iir = IirFilter::butterworth(4, 0.1, "lowpass").unwrap();
         assert_relative_eq!(iir.a[0], 1.0, epsilon = 1e-10);
         // High frequency signal at 0.4 normalized freq
         let input: Vec<f64> = (0..2000)
@@ -377,7 +340,7 @@ mod tests {
 
     #[test]
     fn test_iir_butterworth_passes_low() {
-        let iir = IirFilter::butterworth(4, 0.1, "lowpass");
+        let iir = IirFilter::butterworth(4, 0.1, "lowpass").unwrap();
         let input: Vec<f64> = (0..2000)
             .map(|i| (2.0 * std::f64::consts::PI * 0.01 * i as f64 / 1000.0).sin())
             .collect();
@@ -389,27 +352,27 @@ mod tests {
 
     #[test]
     fn test_iir_chebyshev() {
-        let iir = IirFilter::chebyshev(4, 0.1, 1.0, "lowpass");
+        let iir = IirFilter::chebyshev(4, 0.1, 1.0, "lowpass").unwrap();
         assert_relative_eq!(iir.a[0], 1.0, epsilon = 1e-10);
     }
 
     #[test]
     fn test_iir_filter_stability() {
-        let iir = IirFilter::butterworth(2, 0.25, "lowpass");
+        let iir = IirFilter::butterworth(2, 0.25, "lowpass").unwrap();
         let output = iir.filter(&vec![1.0; 100]);
         assert!(output.iter().all(|x| x.is_finite()));
     }
 
     #[test]
     fn test_blackman_window() {
-        let fir = FirFilter::design_windowed(20, 0.2, "blackman", "lowpass");
+        let fir = FirFilter::design_windowed(20, 0.2, "blackman", "lowpass").unwrap();
         assert_eq!(fir.coeffs.len(), 21);
         assert_relative_eq!(fir.coeffs[0], 0.0, epsilon = 1e-10);
     }
 
     #[test]
     fn test_iir_butterworth_dc_gain() {
-        let iir = IirFilter::butterworth(4, 0.1, "lowpass");
+        let iir = IirFilter::butterworth(4, 0.1, "lowpass").unwrap();
         let input = vec![1.0; 500];
         let output = iir.filter(&input);
         let steady = output[400..].iter().sum::<f64>() / 100.0;

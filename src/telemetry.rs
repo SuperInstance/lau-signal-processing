@@ -1,6 +1,7 @@
 //! Agent telemetry signal monitoring — filter noise from agent telemetry streams.
 
 use serde::{Deserialize, Serialize};
+use crate::error::{require, DspError};
 use crate::filters::IirFilter;
 use crate::correlation::autocorrelation;
 use crate::linear_prediction::levinson_durbin;
@@ -41,28 +42,34 @@ impl TelemetryChannel {
 }
 
 /// Filter noise from a telemetry channel using Butterworth lowpass.
-pub fn filter_telemetry_channel(channel: &TelemetryChannel, cutoff: f64, order: usize) -> TelemetryChannel {
+pub fn filter_telemetry_channel(channel: &TelemetryChannel, cutoff: f64, order: usize) -> Result<TelemetryChannel, DspError> {
     let values = channel.values();
-    let iir = IirFilter::butterworth(order, cutoff, "lowpass");
+    let iir = IirFilter::butterworth(order, cutoff, "lowpass")?;
     let filtered = iir.filter(&values);
     let mut result = TelemetryChannel::new(&channel.name);
     for (i, sample) in channel.samples.iter().enumerate() {
         result.add(sample.timestamp, filtered[i]);
     }
-    result
+    Ok(result)
 }
 
 /// Detect anomalies in telemetry using deviation from predicted signal.
-pub fn detect_anomalies(channel: &TelemetryChannel, lpc_order: usize, threshold: f64) -> Vec<usize> {
+pub fn detect_anomalies(channel: &TelemetryChannel, lpc_order: usize, threshold: f64) -> Result<Vec<usize>, DspError> {
     let values = channel.values();
-    if values.len() < lpc_order + 1 {
-        return vec![];
+    require(values.len() > lpc_order, "too few samples for this order")?;
+    require(
+        values.iter().all(|v| v.is_finite()) && threshold >= 0.0,
+        "values must be finite and the threshold >= 0",
+    )?;
+    let scale = values.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+    if scale == 0.0 {
+        return Ok(vec![]);
     }
 
     // Compute LPC
     let max_lag = lpc_order + 1;
     let ac = autocorrelation(&values, Some(max_lag));
-    let lpc = levinson_durbin(&ac, lpc_order);
+    let lpc = levinson_durbin(&ac, lpc_order)?;
 
     // Compute prediction error
     let mut prediction_error = vec![0.0; values.len()];
@@ -76,12 +83,13 @@ pub fn detect_anomalies(channel: &TelemetryChannel, lpc_order: usize, threshold:
 
     // Find anomalies
     let mean_error: f64 = prediction_error[lpc_order..].iter().sum::<f64>() / (values.len() - lpc_order) as f64;
-    prediction_error
+    Ok(prediction_error
         .iter()
         .enumerate()
-        .filter(|(_, &e)| e > threshold * mean_error)
+        // Differences at the level of rounding are not anomalies.
+        .filter(|(_, &e)| e > threshold * mean_error && e > 1e-9 * scale)
         .map(|(i, _)| i)
-        .collect()
+        .collect())
 }
 
 /// Compute telemetry statistics.
@@ -97,7 +105,8 @@ pub struct TelemetryStats {
 impl TelemetryStats {
     pub fn compute(values: &[f64]) -> Self {
         if values.is_empty() {
-            return Self { mean: 0.0, std_dev: 0.0, min: 0.0, max: 0.0, zero_crossing_rate: 0.0 };
+            let n = f64::NAN;
+            return Self { mean: n, std_dev: n, min: n, max: n, zero_crossing_rate: n };
         }
         let mean = values.iter().sum::<f64>() / values.len() as f64;
         let variance = values.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / values.len() as f64;
@@ -135,7 +144,7 @@ mod tests {
             let noise = ((i as u64).wrapping_mul(7919) % 100) as f64 / 50.0 - 1.0;
             ch.add(i as f64, (0.02 * i as f64).sin() + noise * 0.1);
         }
-        let filtered = filter_telemetry_channel(&ch, 0.05, 4);
+        let filtered = filter_telemetry_channel(&ch, 0.05, 4).unwrap();
         assert_eq!(filtered.samples.len(), ch.samples.len());
         // After sufficient samples, filtered should be smoother
         let orig_var: f64 = {
@@ -159,7 +168,7 @@ mod tests {
         }
         // Inject anomaly
         ch.samples[50].value = 100.0;
-        let anomalies = detect_anomalies(&ch, 5, 5.0);
+        let anomalies = detect_anomalies(&ch, 5, 5.0).unwrap();
         assert!(anomalies.contains(&50), "Should detect anomaly at index 50, got {:?}", anomalies);
     }
 
@@ -175,7 +184,7 @@ mod tests {
     #[test]
     fn test_telemetry_stats_empty() {
         let stats = TelemetryStats::compute(&[]);
-        assert_eq!(stats.mean, 0.0);
+        assert!(stats.mean.is_nan());
     }
 
     #[test]
@@ -184,7 +193,7 @@ mod tests {
         for i in 0..50 {
             ch.add(i as f64 * 0.1, i as f64);
         }
-        let filtered = filter_telemetry_channel(&ch, 0.2, 2);
+        let filtered = filter_telemetry_channel(&ch, 0.2, 2).unwrap();
         for (orig, filt) in ch.samples.iter().zip(filtered.samples.iter()) {
             assert_relative_eq!(orig.timestamp, filt.timestamp, epsilon = 1e-10);
         }
