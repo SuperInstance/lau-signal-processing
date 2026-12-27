@@ -108,9 +108,9 @@ pub fn convolve_overlap_save(signal: &[f64], kernel: &[f64], block_size: usize) 
         let conv_block = ifft_real(&product);
         // Discard first 'overlap' samples (corrupted by circular convolution)
         let valid_start = overlap;
-        for i in valid_start..n {
+        for &sample in &conv_block[valid_start..n] {
             if output.len() < out_len {
-                output.push(conv_block[i]);
+                output.push(sample);
             }
         }
         pos += n - overlap;
@@ -200,9 +200,9 @@ fn bit_reverse_copy(input: &[Complex64]) -> Vec<Complex64> {
     let n = input.len();
     let bits = (n as f64).log2() as usize;
     let mut result = vec![Complex64::new(0.0, 0.0); n];
-    for i in 0..n {
+    for (i, value) in input.iter().enumerate().take(n) {
         let j = bit_reverse(i, bits);
-        result[j] = input[i];
+        result[j] = *value;
     }
     result
 }
