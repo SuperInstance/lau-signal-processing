@@ -6,6 +6,9 @@ use num_complex::Complex64;
 pub fn convolve_direct(signal: &[f64], kernel: &[f64]) -> Vec<f64> {
     let n = signal.len();
     let m = kernel.len();
+    if n == 0 || m == 0 {
+        return Vec::new();
+    }
     let out_len = n + m - 1;
     let mut result = vec![0.0; out_len];
     for i in 0..n {
@@ -19,7 +22,14 @@ pub fn convolve_direct(signal: &[f64], kernel: &[f64]) -> Vec<f64> {
 /// FFT-based convolution using overlap-add method.
 pub fn convolve_overlap_add(signal: &[f64], kernel: &[f64], block_size: usize) -> Vec<f64> {
     let m = kernel.len();
-    let fft_size = block_size.next_power_of_two().max((m + block_size).next_power_of_two());
+    if m == 0 || signal.is_empty() {
+        return Vec::new();
+    }
+    // The result does not depend on the block size, so keep it in range.
+    let block_size = block_size.clamp(1, signal.len());
+    let fft_size = block_size
+        .next_power_of_two()
+        .max((m + block_size).next_power_of_two());
     let n = fft_size;
 
     // Zero-pad kernel to fft_size
@@ -58,7 +68,14 @@ pub fn convolve_overlap_add(signal: &[f64], kernel: &[f64], block_size: usize) -
 /// FFT-based convolution using overlap-save method.
 pub fn convolve_overlap_save(signal: &[f64], kernel: &[f64], block_size: usize) -> Vec<f64> {
     let m = kernel.len();
-    let fft_size = block_size.next_power_of_two().max((m + block_size).next_power_of_two());
+    if m == 0 || signal.is_empty() {
+        return Vec::new();
+    }
+    // The result does not depend on the block size, so keep it in range.
+    let block_size = block_size.clamp(1, signal.len());
+    let fft_size = block_size
+        .next_power_of_two()
+        .max((m + block_size).next_power_of_two());
     let n = fft_size;
     let overlap = m - 1;
 
@@ -104,15 +121,49 @@ pub fn convolve_overlap_save(signal: &[f64], kernel: &[f64], block_size: usize) 
 
 /// Simple radix-2 FFT (Cooley-Tukey). Input must be power-of-2 length.
 pub fn fft(input: &[Complex64]) -> Vec<Complex64> {
+    if input.len() <= 1 || input.len().is_power_of_two() {
+        radix2(input)
+    } else {
+        bluestein(input)
+    }
+}
+
+/// Any length, as a convolution of chirps (Bluestein).
+fn bluestein(input: &[Complex64]) -> Vec<Complex64> {
+    let n = input.len();
+    let size = (2 * n - 1).next_power_of_two();
+    // exp(-i pi k^2 / n), with k^2 reduced mod 2n to keep the angle exact
+    let chirp: Vec<Complex64> = (0..n)
+        .map(|k| {
+            let q = (k as u128 * k as u128 % (2 * n as u128)) as f64;
+            Complex64::from_polar(1.0, -std::f64::consts::PI * q / n as f64)
+        })
+        .collect();
+    let zero = Complex64::new(0.0, 0.0);
+    let mut a = vec![zero; size];
+    let mut b = vec![zero; size];
+    for k in 0..n {
+        a[k] = input[k] * chirp[k];
+        b[k] = chirp[k].conj();
+        if k > 0 {
+            b[size - k] = chirp[k].conj();
+        }
+    }
+    let (fa, fb) = (radix2(&a), radix2(&b));
+    let product: Vec<Complex64> = fa.iter().zip(&fb).map(|(x, y)| (x * y).conj()).collect();
+    let back = radix2(&product);
+    (0..n)
+        .map(|k| back[k].conj() / size as f64 * chirp[k])
+        .collect()
+}
+
+fn radix2(input: &[Complex64]) -> Vec<Complex64> {
     let n = input.len();
     if n == 1 {
         return input.to_vec();
     }
     if n == 2 {
-        return vec![
-            input[0] + input[1],
-            input[0] - input[1],
-        ];
+        return vec![input[0] + input[1], input[0] - input[1]];
     }
     // Bit-reversal permutation + iterative FFT
     let mut result = bit_reverse_copy(input);
@@ -207,7 +258,7 @@ mod tests {
 
     #[test]
     fn test_ifft_roundtrip() {
-        let input: Vec<Complex64> = vec![1.0, 2.0, 3.0, 4.0]
+        let input: Vec<Complex64> = [1.0, 2.0, 3.0, 4.0]
             .iter()
             .map(|x| Complex64::new(*x, 0.0))
             .collect();

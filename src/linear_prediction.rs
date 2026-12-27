@@ -1,5 +1,6 @@
 //! Linear prediction: Levinson-Durbin recursion, reflection coefficients.
 
+use crate::error::{require, DspError};
 use serde::{Deserialize, Serialize};
 
 /// LPC analysis result.
@@ -17,8 +18,16 @@ pub struct LpcResult {
 
 /// Levinson-Durbin recursion for LPC analysis.
 /// Input: auto-correlation r[0..p+1], output: LPC coefficients.
-pub fn levinson_durbin(autocorr: &[f64], order: usize) -> LpcResult {
-    assert!(autocorr.len() > order, "Autocorrelation too short for order {}", order);
+pub fn levinson_durbin(autocorr: &[f64], order: usize) -> Result<LpcResult, DspError> {
+    require(
+        autocorr.len() > order,
+        "autocorrelation too short for this order",
+    )?;
+    require(order <= 10_000, "order is over 10000")?;
+    require(
+        autocorr[0] > 0.0 && autocorr.iter().all(|x| x.is_finite()),
+        "autocorrelation needs finite values and a positive first one",
+    )?;
 
     let mut a = vec![0.0; order + 1];
     a[0] = 1.0;
@@ -38,6 +47,10 @@ pub fn levinson_durbin(autocorr: &[f64], order: usize) -> LpcResult {
             continue;
         }
         let k = k / e;
+        require(
+            k.abs() <= 1.0 + 1e-9,
+            "these values are not an autocorrelation",
+        )?;
         reflection.push(k);
 
         // Update coefficients
@@ -54,21 +67,25 @@ pub fn levinson_durbin(autocorr: &[f64], order: usize) -> LpcResult {
         errors.push(e);
     }
 
-    LpcResult {
+    Ok(LpcResult {
         coefficients: a[1..].to_vec(),
         reflection,
         errors,
         order,
-    }
+    })
 }
 
 /// Compute reflection coefficients from LPC coefficients.
 /// Uses the step-down (Schur) recursion.
-pub fn lpc_to_reflection(coeffs: &[f64]) -> Vec<f64> {
+pub fn lpc_to_reflection(coeffs: &[f64]) -> Result<Vec<f64>, DspError> {
     let p = coeffs.len();
     if p == 0 {
-        return vec![];
+        return Ok(vec![]);
     }
+    require(
+        p <= 10_000 && coeffs.iter().all(|c| c.is_finite()),
+        "too many or non-finite coefficients",
+    )?;
     // Build internal array with a[0] = 1
     let mut a = vec![0.0; p + 1];
     a[0] = 1.0;
@@ -82,6 +99,11 @@ pub fn lpc_to_reflection(coeffs: &[f64]) -> Vec<f64> {
         reflection.push(km);
         let denom = 1.0 - km * km;
         if denom.abs() < 1e-15 {
+            // Only the last step may have |k| = 1.
+            require(
+                m == 1,
+                "cannot step down past a reflection coefficient of 1",
+            )?;
             break;
         }
         for j in 1..m {
@@ -90,7 +112,7 @@ pub fn lpc_to_reflection(coeffs: &[f64]) -> Vec<f64> {
         a[m] = 0.0;
     }
     reflection.reverse();
-    reflection
+    Ok(reflection)
 }
 
 /// Apply LPC synthesis filter to excitation signal.
@@ -98,8 +120,6 @@ pub fn lpc_synthesize(coeffs: &[f64], excitation: &[f64]) -> Vec<f64> {
     let p = coeffs.len();
     let n = excitation.len();
     let mut output = vec![0.0; n];
-    let _memory = vec![0.0; p];
-
     for i in 0..n {
         let mut y = excitation[i];
         for j in 0..p {
@@ -121,7 +141,7 @@ mod tests {
     fn test_levinson_durbin_order1() {
         // r = [1.0, 0.5]
         let r = vec![1.0, 0.5];
-        let result = levinson_durbin(&r, 1);
+        let result = levinson_durbin(&r, 1).unwrap();
         assert_eq!(result.coefficients.len(), 1);
         assert_relative_eq!(result.coefficients[0], -0.5, epsilon = 1e-10);
         assert_relative_eq!(result.reflection[0], -0.5, epsilon = 1e-10);
@@ -130,7 +150,7 @@ mod tests {
     #[test]
     fn test_levinson_durbin_order2() {
         let r = vec![1.0, 0.5, 0.3];
-        let result = levinson_durbin(&r, 2);
+        let result = levinson_durbin(&r, 2).unwrap();
         assert_eq!(result.coefficients.len(), 2);
         assert_eq!(result.reflection.len(), 2);
         // Error should decrease
@@ -141,7 +161,7 @@ mod tests {
     fn test_levinson_durbin_white_noise() {
         // White noise: autocorrelation is impulse
         let r = vec![1.0, 0.0, 0.0, 0.0, 0.0];
-        let result = levinson_durbin(&r, 4);
+        let result = levinson_durbin(&r, 4).unwrap();
         // All coefficients should be ~0
         for c in &result.coefficients {
             assert_relative_eq!(*c, 0.0, epsilon = 1e-10);
@@ -151,8 +171,8 @@ mod tests {
     #[test]
     fn test_reflection_coefficients_roundtrip() {
         let r = vec![1.0, 0.6, 0.4, 0.2];
-        let result = levinson_durbin(&r, 3);
-        let refl = lpc_to_reflection(&result.coefficients);
+        let result = levinson_durbin(&r, 3).unwrap();
+        let refl = lpc_to_reflection(&result.coefficients).unwrap();
         assert_eq!(refl.len(), result.reflection.len());
         for (a, b) in refl.iter().zip(result.reflection.iter()) {
             assert_relative_eq!(a, b, epsilon = 0.01);
@@ -174,10 +194,13 @@ mod tests {
     #[test]
     fn test_levinson_durbin_prediction_error_decreasing() {
         let r = vec![1.0, 0.8, 0.6, 0.4, 0.2];
-        let result = levinson_durbin(&r, 4);
+        let result = levinson_durbin(&r, 4).unwrap();
         for i in 1..result.errors.len() {
-            assert!(result.errors[i] <= result.errors[i - 1] + 1e-10,
-                "Error should be non-increasing: errors={:?}", result.errors);
+            assert!(
+                result.errors[i] <= result.errors[i - 1] + 1e-10,
+                "Error should be non-increasing: errors={:?}",
+                result.errors
+            );
         }
     }
 
@@ -185,9 +208,13 @@ mod tests {
     fn test_levinson_durbin_stability() {
         // Resulting filter should be stable (reflection coeffs in [-1,1])
         let r = vec![1.0, 0.7, 0.5, 0.3, 0.1, 0.05];
-        let result = levinson_durbin(&r, 5);
+        let result = levinson_durbin(&r, 5).unwrap();
         for k in &result.reflection {
-            assert!(k.abs() <= 1.0 + 1e-10, "Reflection coefficient {} outside [-1,1]", k);
+            assert!(
+                k.abs() <= 1.0 + 1e-10,
+                "Reflection coefficient {} outside [-1,1]",
+                k
+            );
         }
     }
 }

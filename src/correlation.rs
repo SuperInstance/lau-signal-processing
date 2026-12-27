@@ -6,8 +6,9 @@ pub fn autocorrelation(signal: &[f64], max_lag: Option<usize>) -> Vec<f64> {
     let n = signal.len();
     let max_lag = max_lag.unwrap_or(n).min(n);
     let r0: f64 = signal.iter().map(|x| x * x).sum::<f64>() / n as f64;
-    if r0 < 1e-30 {
-        return vec![0.0; max_lag];
+    if r0 == 0.0 {
+        // A silent signal has no correlation to report.
+        return vec![f64::NAN; max_lag];
     }
     (0..max_lag)
         .map(|lag| {
@@ -26,13 +27,16 @@ pub fn autocorrelation(signal: &[f64], max_lag: Option<usize>) -> Vec<f64> {
 pub fn cross_correlation(a: &[f64], b: &[f64], max_lag: Option<usize>) -> Vec<f64> {
     let n = a.len().max(b.len());
     let max_lag = max_lag.unwrap_or(n);
+    if max_lag == 0 || max_lag > 1 << 24 {
+        return Vec::new();
+    }
     let mut result = Vec::with_capacity(2 * max_lag - 1);
 
     let energy_a: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
     let energy_b: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
     let norm = energy_a * energy_b;
-    if norm < 1e-30 {
-        return vec![0.0; 2 * max_lag - 1];
+    if norm == 0.0 {
+        return vec![f64::NAN; 2 * max_lag - 1];
     }
 
     // Negative lags: b shifted right
@@ -98,7 +102,12 @@ mod tests {
             .collect();
         let ac = autocorrelation(&signal, Some(40));
         assert_relative_eq!(ac[0], 1.0, epsilon = 1e-10);
-        assert!(ac[period] > 0.9, "Periodic peak at lag {}: {}", period, ac[period]);
+        assert!(
+            ac[period] > 0.9,
+            "Periodic peak at lag {}: {}",
+            period,
+            ac[period]
+        );
     }
 
     #[test]
@@ -117,14 +126,21 @@ mod tests {
         let mut state: u64 = 42;
         let signal: Vec<f64> = (0..1000)
             .map(|_| {
-                state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 (state as f64 / u64::MAX as f64) * 2.0 - 1.0
             })
             .collect();
         let ac = autocorrelation(&signal, Some(50));
         assert_relative_eq!(ac[0], 1.0, epsilon = 1e-10);
         for i in 5..50 {
-            assert!(ac[i].abs() < 0.15, "Lag {} auto-correlation {} too high for noise", i, ac[i]);
+            assert!(
+                ac[i].abs() < 0.15,
+                "Lag {} auto-correlation {} too high for noise",
+                i,
+                ac[i]
+            );
         }
     }
 

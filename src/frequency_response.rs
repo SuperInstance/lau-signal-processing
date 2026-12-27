@@ -1,7 +1,7 @@
 //! Filter frequency response: magnitude, phase, group delay.
 
-use num_complex::Complex64;
 use crate::filters::{FirFilter, IirFilter};
+use num_complex::Complex64;
 
 /// Compute frequency response of an FIR filter at normalized frequencies.
 pub fn fir_freq_response(filter: &FirFilter, freqs: &[f64]) -> Vec<Complex64> {
@@ -23,6 +23,13 @@ pub fn iir_freq_response(filter: &IirFilter, freqs: &[f64]) -> Vec<Complex64> {
     freqs
         .iter()
         .map(|&f| {
+            // Sections are far more accurate than the multiplied-out form.
+            if !filter.sos.is_empty() {
+                let z = Complex64::from_polar(1.0, -2.0 * std::f64::consts::PI * f);
+                return filter.sos.iter().fold(Complex64::new(1.0, 0.0), |h, s| {
+                    h * (s[0] + z * (s[1] + z * s[2])) / (s[3] + z * (s[4] + z * s[5]))
+                });
+            }
             let mut num = Complex64::new(0.0, 0.0);
             for (n, &b) in filter.b.iter().enumerate() {
                 let angle = -2.0 * std::f64::consts::PI * f * n as f64;
@@ -33,11 +40,8 @@ pub fn iir_freq_response(filter: &IirFilter, freqs: &[f64]) -> Vec<Complex64> {
                 let angle = -2.0 * std::f64::consts::PI * f * n as f64;
                 den += a * Complex64::from_polar(1.0, angle);
             }
-            if den.norm() < 1e-15 {
-                Complex64::new(f64::MAX, 0.0)
-            } else {
-                num / den
-            }
+            // At a pole on the unit circle this is infinite.
+            num / den
         })
         .collect()
 }
@@ -58,14 +62,21 @@ pub fn phase_response(response: &[Complex64]) -> Vec<f64> {
 /// Compute group delay (samples) via numerical differentiation of phase.
 pub fn group_delay(response: &[Complex64], freq_step: f64) -> Vec<f64> {
     let phases: Vec<f64> = phase_response(response);
-    let mut gd = vec![0.0; phases.len()];
-    for i in 1..phases.len() - 1 {
-        gd[i] = -(phases[i + 1] - phases[i - 1]) / (2.0 * freq_step * 2.0 * std::f64::consts::PI);
+    let n = phases.len();
+    if n < 3 || freq_step == 0.0 || !freq_step.is_finite() {
+        return vec![f64::NAN; n];
     }
-    if phases.len() > 1 {
-        gd[0] = gd[1];
-        gd[phases.len() - 1] = gd[phases.len() - 2];
+    let mut gd = vec![0.0; n];
+    // Phase step between neighbours, wrapped into [-pi, pi)
+    let step = |a: f64, b: f64| {
+        (b - a + std::f64::consts::PI).rem_euclid(2.0 * std::f64::consts::PI) - std::f64::consts::PI
+    };
+    for i in 1..n - 1 {
+        let change = step(phases[i - 1], phases[i]) + step(phases[i], phases[i + 1]);
+        gd[i] = -change / (2.0 * freq_step * 2.0 * std::f64::consts::PI);
     }
+    gd[0] = gd[1];
+    gd[n - 1] = gd[n - 2];
     gd
 }
 
@@ -91,7 +102,7 @@ mod tests {
 
     #[test]
     fn test_iir_magnitude_dc() {
-        let iir = IirFilter::butterworth(2, 0.25, "lowpass");
+        let iir = IirFilter::butterworth(2, 0.25, "lowpass").unwrap();
         let resp = iir_freq_response(&iir, &[0.0]);
         // DC gain should be ~1 for normalized Butterworth
         assert_relative_eq!(resp[0].norm(), 1.0, epsilon = 0.2);
@@ -118,11 +129,15 @@ mod tests {
 
     #[test]
     fn test_lowpass_attenuation() {
-        let fir = FirFilter::design_windowed(80, 0.15, "hann", "lowpass");
+        let fir = FirFilter::design_windowed(80, 0.15, "hann", "lowpass").unwrap();
         let freqs = [0.05, 0.15, 0.35, 0.49];
         let resp = fir_freq_response(&fir, &freqs);
         let mag: Vec<f64> = resp.iter().map(|h| h.norm()).collect();
-        assert!(mag[0] > 0.3, "Passband should have significant gain: {}", mag[0]);
+        assert!(
+            mag[0] > 0.3,
+            "Passband should have significant gain: {}",
+            mag[0]
+        );
         assert!(mag[3] < 0.1, "Stopband should be attenuated: {}", mag[3]);
     }
 }
