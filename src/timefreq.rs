@@ -89,8 +89,8 @@ pub fn istft(stft_result: &StftResult, hop_size: usize, fft_size: usize, signal_
     for frame in 0..num_frames {
         // Reconstruct full spectrum (conjugate symmetry)
         let mut spectrum = vec![Complex64::new(0.0, 0.0); fft_size];
-        for k in 0..freq_bins {
-            spectrum[k] = Complex64::from_polar(stft_result.magnitude[k][frame], stft_result.phase[k][frame]);
+        for (k, slot) in spectrum.iter_mut().enumerate().take(freq_bins) {
+            *slot = Complex64::from_polar(stft_result.magnitude[k][frame], stft_result.phase[k][frame]);
         }
         for k in freq_bins..fft_size {
             let mirror = fft_size - k;
