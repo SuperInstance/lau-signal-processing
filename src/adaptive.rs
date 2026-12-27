@@ -101,9 +101,9 @@ impl RlsFilter {
 
             // Pi = P * x
             let mut pi = vec![0.0; m];
-            for r in 0..m {
-                for c in 0..m {
-                    pi[r] += self.p[r * m + c] * x[c];
+            for (r, pi_val) in pi.iter_mut().enumerate().take(m) {
+                for (c, x_val) in x.iter().enumerate().take(m) {
+                    *pi_val += self.p[r * m + c] * *x_val;
                 }
             }
 
@@ -116,8 +116,8 @@ impl RlsFilter {
             let k: Vec<f64> = pi.iter().map(|p| p / denom).collect();
 
             // Update weights
-            for j in 0..m {
-                self.weights[j] += k[j] * error[i];
+            for (j, weight) in self.weights.iter_mut().enumerate().take(m) {
+                *weight += k[j] * error[i];
             }
 
             // Update P: P = (P - k*x^T*P) / lambda
@@ -126,8 +126,8 @@ impl RlsFilter {
                 for c in 0..m {
                     let kx = k[r] * {
                         let mut dot = 0.0;
-                        for j in 0..m {
-                            dot += x[j] * self.p[j * m + c];
+                        for (j, x_val) in x.iter().enumerate().take(m) {
+                            dot += *x_val * self.p[j * m + c];
                         }
                         dot
                     };
