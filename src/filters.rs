@@ -27,7 +27,8 @@ impl FirFilter {
                 if nm.abs() < 1e-10 {
                     1.0 - 2.0 * cutoff
                 } else {
-                    -(2.0 * cutoff * (std::f64::consts::PI * nm).sin() / (std::f64::consts::PI * nm))
+                    -((2.0 * cutoff * std::f64::consts::PI * nm).sin()
+                        / (std::f64::consts::PI * nm))
                 }
             } else {
                 if nm.abs() < 1e-10 {
@@ -76,9 +77,9 @@ fn apply_window(n: usize, size: usize, window: &str) -> f64 {
 pub struct IirFilter {
     /// Numerator (b) coefficients (combined).
     pub b: Vec<f64>,
-    /// Denominator (a) coefficients (combined, a[0] = 1.0).
+    /// Denominator (a) coefficients (combined, a\[0\] = 1.0).
     pub a: Vec<f64>,
-    /// Second-order sections: each is [b0, b1, b2, 1.0, a1, a2].
+    /// Second-order sections: each is \[b0, b1, b2, 1.0, a1, a2\].
     pub sos: Vec<[f64; 6]>,
 }
 
@@ -100,8 +101,8 @@ impl IirFilter {
         // Analog Butterworth poles: s_k = exp(j * pi * (2k+1)/(2N) + j*pi/2) for k=0..N-1
         let analog_poles: Vec<Complex64> = (0..order)
             .map(|k| {
-                let theta =
-                    std::f64::consts::PI * (2 * k + 1) as f64 / (2 * order) as f64 + std::f64::consts::PI / 2.0;
+                let theta = std::f64::consts::PI * (2 * k + 1) as f64 / (2 * order) as f64
+                    + std::f64::consts::PI / 2.0;
                 Complex64::from_polar(1.0, theta) * wc
             })
             .collect();
@@ -372,7 +373,12 @@ mod tests {
         let output = iir.filter(&input);
         let out_rms = (output[1000..].iter().map(|x| x * x).sum::<f64>() / 1000.0).sqrt();
         let in_rms = (input[1000..].iter().map(|x| x * x).sum::<f64>() / 1000.0).sqrt();
-        assert!(out_rms < in_rms * 0.1, "Should attenuate: in={}, out={}", in_rms, out_rms);
+        assert!(
+            out_rms < in_rms * 0.1,
+            "Should attenuate: in={}, out={}",
+            in_rms,
+            out_rms
+        );
     }
 
     #[test]
@@ -384,7 +390,12 @@ mod tests {
         let output = iir.filter(&input);
         let out_rms = (output[1000..].iter().map(|x| x * x).sum::<f64>() / 1000.0).sqrt();
         let in_rms = (input[1000..].iter().map(|x| x * x).sum::<f64>() / 1000.0).sqrt();
-        assert!(out_rms > in_rms * 0.5, "Should pass low freq: in={}, out={}", in_rms, out_rms);
+        assert!(
+            out_rms > in_rms * 0.5,
+            "Should pass low freq: in={}, out={}",
+            in_rms,
+            out_rms
+        );
     }
 
     #[test]

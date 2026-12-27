@@ -1,7 +1,7 @@
 //! Filter frequency response: magnitude, phase, group delay.
 
-use num_complex::Complex64;
 use crate::filters::{FirFilter, IirFilter};
+use num_complex::Complex64;
 
 /// Compute frequency response of an FIR filter at normalized frequencies.
 pub fn fir_freq_response(filter: &FirFilter, freqs: &[f64]) -> Vec<Complex64> {
@@ -122,7 +122,11 @@ mod tests {
         let freqs = [0.05, 0.15, 0.35, 0.49];
         let resp = fir_freq_response(&fir, &freqs);
         let mag: Vec<f64> = resp.iter().map(|h| h.norm()).collect();
-        assert!(mag[0] > 0.3, "Passband should have significant gain: {}", mag[0]);
+        assert!(
+            mag[0] > 0.3,
+            "Passband should have significant gain: {}",
+            mag[0]
+        );
         assert!(mag[3] < 0.1, "Stopband should be attenuated: {}", mag[3]);
     }
 }

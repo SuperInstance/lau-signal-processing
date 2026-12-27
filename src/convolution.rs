@@ -19,7 +19,9 @@ pub fn convolve_direct(signal: &[f64], kernel: &[f64]) -> Vec<f64> {
 /// FFT-based convolution using overlap-add method.
 pub fn convolve_overlap_add(signal: &[f64], kernel: &[f64], block_size: usize) -> Vec<f64> {
     let m = kernel.len();
-    let fft_size = block_size.next_power_of_two().max((m + block_size).next_power_of_two());
+    let fft_size = block_size
+        .next_power_of_two()
+        .max((m + block_size).next_power_of_two());
     let n = fft_size;
 
     // Zero-pad kernel to fft_size
@@ -58,7 +60,9 @@ pub fn convolve_overlap_add(signal: &[f64], kernel: &[f64], block_size: usize) -
 /// FFT-based convolution using overlap-save method.
 pub fn convolve_overlap_save(signal: &[f64], kernel: &[f64], block_size: usize) -> Vec<f64> {
     let m = kernel.len();
-    let fft_size = block_size.next_power_of_two().max((m + block_size).next_power_of_two());
+    let fft_size = block_size
+        .next_power_of_two()
+        .max((m + block_size).next_power_of_two());
     let n = fft_size;
     let overlap = m - 1;
 
@@ -109,10 +113,7 @@ pub fn fft(input: &[Complex64]) -> Vec<Complex64> {
         return input.to_vec();
     }
     if n == 2 {
-        return vec![
-            input[0] + input[1],
-            input[0] - input[1],
-        ];
+        return vec![input[0] + input[1], input[0] - input[1]];
     }
     // Bit-reversal permutation + iterative FFT
     let mut result = bit_reverse_copy(input);
@@ -207,7 +208,7 @@ mod tests {
 
     #[test]
     fn test_ifft_roundtrip() {
-        let input: Vec<Complex64> = vec![1.0, 2.0, 3.0, 4.0]
+        let input: Vec<Complex64> = [1.0, 2.0, 3.0, 4.0]
             .iter()
             .map(|x| Complex64::new(*x, 0.0))
             .collect();

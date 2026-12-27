@@ -1,24 +1,21 @@
-//! # lau-signal-processing
-//!
-//! Digital signal processing — filters, transforms, spectral analysis,
-//! and adaptive filtering for agent telemetry streams.
-
-pub mod filters;
-pub mod frequency_response;
+#![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
+pub mod adaptive;
 pub mod convolution;
 pub mod correlation;
-pub mod resampling;
-pub mod adaptive;
-pub mod timefreq;
+pub mod filters;
+pub mod frequency_response;
 pub mod linear_prediction;
+pub mod resampling;
 pub mod telemetry;
+pub mod timefreq;
 
-pub use filters::*;
-pub use frequency_response::*;
+pub use adaptive::*;
 pub use convolution::*;
 pub use correlation::*;
-pub use resampling::*;
-pub use adaptive::*;
-pub use timefreq::*;
+pub use filters::*;
+pub use frequency_response::*;
 pub use linear_prediction::*;
+pub use resampling::*;
 pub use telemetry::*;
+pub use timefreq::*;

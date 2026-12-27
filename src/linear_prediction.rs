@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 /// LPC analysis result.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LpcResult {
-    /// Prediction coefficients a[1..p+1] (a[0]=1 not included).
+    /// Prediction coefficients a[1..p+1] (a\[0\]=1 not included).
     pub coefficients: Vec<f64>,
     /// Reflection coefficients (PARCOR).
     pub reflection: Vec<f64>,
@@ -18,7 +18,11 @@ pub struct LpcResult {
 /// Levinson-Durbin recursion for LPC analysis.
 /// Input: auto-correlation r[0..p+1], output: LPC coefficients.
 pub fn levinson_durbin(autocorr: &[f64], order: usize) -> LpcResult {
-    assert!(autocorr.len() > order, "Autocorrelation too short for order {}", order);
+    assert!(
+        autocorr.len() > order,
+        "Autocorrelation too short for order {}",
+        order
+    );
 
     let mut a = vec![0.0; order + 1];
     a[0] = 1.0;
@@ -176,8 +180,11 @@ mod tests {
         let r = vec![1.0, 0.8, 0.6, 0.4, 0.2];
         let result = levinson_durbin(&r, 4);
         for i in 1..result.errors.len() {
-            assert!(result.errors[i] <= result.errors[i - 1] + 1e-10,
-                "Error should be non-increasing: errors={:?}", result.errors);
+            assert!(
+                result.errors[i] <= result.errors[i - 1] + 1e-10,
+                "Error should be non-increasing: errors={:?}",
+                result.errors
+            );
         }
     }
 
@@ -187,7 +194,11 @@ mod tests {
         let r = vec![1.0, 0.7, 0.5, 0.3, 0.1, 0.05];
         let result = levinson_durbin(&r, 5);
         for k in &result.reflection {
-            assert!(k.abs() <= 1.0 + 1e-10, "Reflection coefficient {} outside [-1,1]", k);
+            assert!(
+                k.abs() <= 1.0 + 1e-10,
+                "Reflection coefficient {} outside [-1,1]",
+                k
+            );
         }
     }
 }
